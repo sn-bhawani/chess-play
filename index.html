@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Chess Protocol</title>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;600&display=swap" rel="stylesheet">
+<style>
+    body {
+        margin: 0;
+        padding: 0;
+        background-color: #121212;
+        color: #e0e0e0;
+        font-family: 'Montserrat', sans-serif;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        min-height: 100vh;
+        user-select: none;
+    }
+
+    h1 {
+        margin-bottom: 5px;
+        color: #00BCD4;
+        font-weight: 600;
+        letter-spacing: 2px;
+        text-transform: uppercase;
+    }
+
+    #status {
+        margin-bottom: 20px;
+        color: #888;
+        font-size: 1rem;
+        font-weight: 600;
+    }
+
+    #board {
+        display: grid;
+        grid-template-columns: repeat(8, 60px);
+        grid-template-rows: repeat(8, 60px);
+        border: 2px solid #333;
+        border-radius: 4px;
+        box-shadow: 0 10px 30px rgba(0, 0, 0, 0.8);
+        background-color: #1e1e1e;
+    }
+
+    .square {
+        width: 60px;
+        height: 60px;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+        font-size: 40px;
+        cursor: pointer;
+        transition: background-color 0.2s;
+    }
+
+    /* Dark Theme Board Colors */
+    .square.light { background-color: #4a4a4a; color: #fff; }
+    .square.dark { background-color: #2c2c2c; color: #fff; }
+    
+    /* State Highlights */
+    .square.selected { background-color: #00BCD4 !important; }
+    .square.valid-move { 
+        position: relative; 
+    }
+    .square.valid-move::after {
+        content: '';
+        position: absolute;
+        width: 16px;
+        height: 16px;
+        background-color: rgba(0, 188, 212, 0.6);
+        border-radius: 50%;
+    }
+    .square.valid-capture {
+        background-color: rgba(244, 67, 54, 0.6) !important;
+    }
+
+    .controls {
+        margin-top: 25px;
+        display: flex;
+        gap: 15px;
+    }
+
+    button {
+        background-color: #2c2c2c;
+        color: #fff;
+        border: 1px solid #00BCD4;
+        padding: 10px 20px;
+        font-family: 'Montserrat', sans-serif;
+        font-weight: 600;
+        cursor: pointer;
+        border-radius: 4px;
+        transition: all 0.2s ease;
+    }
+
+    button:hover {
+        background-color: #00BCD4;
+        color: #121212;
+    }
+
+    #signature {
+        position: fixed;
+        bottom: 20px;
+        right: 25px;
+        font-family: 'Montserrat', sans-serif;
+        font-weight: 400;
+        color: #555;
+        font-size: 0.9rem;
+    }
+</style>
+</head>
+<body>
+
+    <h1>Chess Protocol</h1>
+    <div id="status">White's Turn</div>
+
+    <div id="board"></div>
+
+    <div class="controls">
+        <button id="btnReset">Initialize System</button>
+    </div>
+
+    <div id="signature">N.S.</div>
+
+<script>
+    /**
+     * DatabaseManager handles the strict serialization and synchronization 
+     * of the game state to local storage memory blocks.
+     */
+    class DatabaseManager {
+        constructor() {
+            this.dbKey = 'chess_saved_state';
+        }
+
+        save(gameState) {
+            try {
+                const serialized = JSON.stringify(gameState);
+                localStorage.setItem(this.dbKey, serialized);
+                console.log("[DatabaseManager] State synchronized successfully.");
+            } catch (e) {
+                console.error("[DatabaseManager] Serialization failure:", e);
+            }
+        }
+
+        load() {
+            try {
+                const data = localStorage.getItem(this.dbKey);
+                if (data) {
+                    console.log("[DatabaseManager] State retrieved.");
+                    return JSON.parse(data);
+                }
+                return null;
+            } catch (e) {
+                console.error("[DatabaseManager] Retrieval failure:", e);
+                return null;
+            }
+        }
+    }
+
+    /**
+     * Core Game Architecture
+     */
+    const dbManager = new DatabaseManager();
+    
+    // Unicode representation mapping
+    const pieceMap = {
+        'r': '♜', 'n': '♞', 'b': '♝', 'q': '♛', 'k': '♚', 'p': '♟',
+        'R': '♖', 'N': '♘', 'B': '♗', 'Q': '♕', 'K': '♔', 'P': '♙'
+    };
+
+    const initialBoard = [
+        ['r','n','b','q','k','b','n','r'],
+        ['p','p','p','p','p','p','p','p'],
+        ['','','','','','','',''],
+        ['','','','','','','',''],
+        ['','','','','','','',''],
+        ['','','','','','','',''],
+        ['P','P','P','P','P','P','P','P'],
+        ['R','N','B','Q','K','B','N','R']
+    ];
+
+    let board = [];
+    let currentPlayer = 'w'; // 'w' for White, 'b' for Black
+    let selectedSquare = null;
+    let validMoves = [];
+
+    const boardElement = document.getElementById('board');
+    const statusElement = document.getElementById('status');
+
+    function isWhite(piece) { return piece >= 'A' && piece <= 'Z'; }
+    function isBlack(piece) { return piece >= 'a' && piece <= 'z'; }
+    function isEnemy(p1, p2) {
+        if (!p1 || !p2) return false;
+        return (isWhite(p1) && isBlack(p2)) || (isBlack(p1) && isWhite(p2));
+    }
+    function isFriendly(p1, p2) {
+        if (!p1 || !p2) return false;
+        return (isWhite(p1) && isWhite(p2)) || (isBlack(p1) && isBlack(p2));
+    }
+
+    function initGame() {
+        const savedState = dbManager.load();
+        if (savedState) {
+            board = savedState.board;
+            currentPlayer = savedState.currentPlayer;
+        } else {
+            board = JSON.parse(JSON.stringify(initialBoard)); // Deep copy
+            currentPlayer = 'w';
+        }
+        selectedSquare = null;
+        validMoves = [];
+        updateStatus();
+        renderBoard();
+    }
+
+    function saveGame() {
+        dbManager.save({ board, currentPlayer });
+    }
+
+    function updateStatus() {
+        statusElement.innerText = currentPlayer === 'w' ? "White's Turn" : "Black's Turn";
+        statusElement.style.color = currentPlayer === 'w' ? "#00BCD4" : "#ff3366";
+    }
+
+    // Pseudo-legal move generator (Evaluates sliding and jumping constraints)
+    function getValidMoves(r, c) {
+        const piece = board[r][c];
+        const moves = [];
+        if (!piece) return moves;
+
+        const type = piece.toLowerCase();
+        const color = isWhite(piece) ? 'w' : 'b';
+
+        // Directions definition
+        const directions = {
+            'r': [[-1,0], [1,0], [0,-1], [0,1]],
+            'b': [[-1,-1], [-1,1], [1,-1], [1,1]],
+            'q': [[-1,0], [1,0], [0,-1], [0,1], [-1,-1], [-1,1], [1,-1], [1,1]],
+            'k': [[-1,0], [1,0], [0,-1], [0,1], [-1,-1], [-1,1], [1,-1], [1,1]],
+            'n': [[-2,-1], [-2,1], [-1,-2], [-1,2], [1,-2], [1,2], [2,-1], [2,1]]
+        };
+
+        if (['r', 'b', 'q'].includes(type)) {
+            directions[type].forEach(dir => {
+                let currR = r + dir[0];
+                let currC = c + dir[1];
+                while (currR >= 0 && currR < 8 && currC >= 0 && currC < 8) {
+                    const target = board[currR][currC];
+                    if (!target) {
+                        moves.push({r: currR, c: currC});
+                    } else {
+                        if (isEnemy(piece, target)) moves.push({r: currR, c: currC});
+                        break; // Blocked by piece
+                    }
+                    currR += dir[0];
+                    currC += dir[1];
+                }
+            });
+        } 
+        else if (['k', 'n'].includes(type)) {
+            directions[type].forEach(dir => {
+                const currR = r + dir[0];
+                const currC = c + dir[1];
+                if (currR >= 0 && currR < 8 && currC >= 0 && currC < 8) {
+                    const target = board[currR][currC];
+                    if (!target || isEnemy(piece, target)) {
+                        moves.push({r: currR, c: currC});
+                    }
+                }
+            });
+        }
+        else if (type === 'p') {
+            const dir = color === 'w' ? -1 : 1;
+            const startRow = color === 'w' ? 6 : 1;
+
+            // Forward 1
+            if (r + dir >= 0 && r + dir < 8 && !board[r + dir][c]) {
+                moves.push({r: r + dir, c: c});
+                // Forward 2
+                if (r === startRow && !board[r + (dir * 2)][c]) {
+                    moves.push({r: r + (dir * 2), c: c});
+                }
+            }
+            // Captures
+            if (r + dir >= 0 && r + dir < 8) {
+                if (c - 1 >= 0 && isEnemy(piece, board[r + dir][c - 1])) moves.push({r: r + dir, c: c - 1});
+                if (c + 1 < 8 && isEnemy(piece, board[r + dir][c + 1])) moves.push({r: r + dir, c: c + 1});
+            }
+        }
+
+        return moves;
+    }
+
+    function handleSquareClick(r, c) {
+        const piece = board[r][c];
+
+        // If clicking a valid move square, execute move
+        const moveIndex = validMoves.findIndex(m => m.r === r && m.c === c);
+        if (selectedSquare && moveIndex > -1) {
+            board[r][c] = board[selectedSquare.r][selectedSquare.c];
+            board[selectedSquare.r][selectedSquare.c] = '';
+            
+            // Swap turns
+            currentPlayer = currentPlayer === 'w' ? 'b' : 'w';
+            selectedSquare = null;
+            validMoves = [];
+            
+            updateStatus();
+            saveGame();
+            renderBoard();
+            return;
+        }
+
+        // Select a piece
+        if (piece) {
+            const pieceColor = isWhite(piece) ? 'w' : 'b';
+            if (pieceColor === currentPlayer) {
+                selectedSquare = {r, c};
+                validMoves = getValidMoves(r, c);
+                renderBoard();
+            } else {
+                // Clicked enemy piece, deselect
+                selectedSquare = null;
+                validMoves = [];
+                renderBoard();
+            }
+        } else {
+            // Clicked empty square
+            selectedSquare = null;
+            validMoves = [];
+            renderBoard();
+        }
+    }
+
+    function renderBoard() {
+        boardElement.innerHTML = '';
+        for (let r = 0; r < 8; r++) {
+            for (let c = 0; c < 8; c++) {
+                const square = document.createElement('div');
+                square.className = `square ${(r + c) % 2 === 0 ? 'light' : 'dark'}`;
+                
+                const piece = board[r][c];
+                if (piece) {
+                    square.innerText = pieceMap[piece];
+                    // Standardize white piece colors for dark mode visibility
+                    if (isWhite(piece)) square.style.color = '#ffffff';
+                    else square.style.color = '#000000';
+                    square.style.textShadow = isBlack(piece) ? '0 0 2px #fff' : 'none';
+                }
+
+                // Highlighting logic
+                if (selectedSquare && selectedSquare.r === r && selectedSquare.c === c) {
+                    square.classList.add('selected');
+                }
+
+                const isValidMove = validMoves.some(m => m.r === r && m.c === c);
+                if (isValidMove) {
+                    if (piece) square.classList.add('valid-capture');
+                    else square.classList.add('valid-move');
+                }
+
+                square.addEventListener('click', () => handleSquareClick(r, c));
+                boardElement.appendChild(square);
+            }
+        }
+    }
+
+    document.getElementById('btnReset').addEventListener('click', () => {
+        dbManager.save(null); // Clear local DB
+        localStorage.removeItem(dbManager.dbKey);
+        initGame();
+    });
+
+    // Boot System
+    initGame();
+
+</script>
+</body>
+</html>
